@@ -7,6 +7,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import authRouter from './routes/auth.js';
 import healthRouter from './routes/health.js';
+import ticketsRouter from './routes/tickets.js';
 
 const app = express();
 
@@ -20,6 +21,7 @@ app.use(cookieParser());
 
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
+app.use('/api/tickets', ticketsRouter);
 
 app.use(notFound);
 app.use(errorHandler);
