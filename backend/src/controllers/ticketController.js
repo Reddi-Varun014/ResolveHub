@@ -1,6 +1,35 @@
+import { matchedData } from 'express-validator';
 import Ticket from '../models/ticket.js';
 
 const UPDATE_FIELDS = ['title', 'description', 'priority', 'status'];
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 20;
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildTicketFilter(userId, query) {
+  const filter = { createdBy: userId };
+
+  if (query.status) {
+    filter.status = query.status;
+  }
+
+  if (query.priority) {
+    filter.priority = query.priority;
+  }
+
+  if (query.search) {
+    const literalSearch = escapeRegExp(query.search);
+    filter.$or = [
+      { title: { $regex: literalSearch, $options: 'i' } },
+      { description: { $regex: literalSearch, $options: 'i' } },
+    ];
+  }
+
+  return filter;
+}
 
 function notFoundError() {
   const error = new Error('Ticket not found.');
@@ -28,12 +57,30 @@ export async function createTicket(req, res, next) {
 
 export async function listTickets(req, res, next) {
   try {
-    const tickets = await Ticket.find({ createdBy: req.user._id }).sort({
-      createdAt: -1,
-      _id: -1,
-    });
+    const query = matchedData(req, { locations: ['query'] });
+    const page = query.page ?? DEFAULT_PAGE;
+    const limit = query.limit ?? DEFAULT_LIMIT;
+    const skip = (page - 1) * limit;
+    const direction = query.sort === 'oldest' ? 1 : -1;
+    const filter = buildTicketFilter(req.user._id, query);
 
-    return res.status(200).json({ tickets });
+    const [tickets, total] = await Promise.all([
+      Ticket.find(filter)
+        .sort({ createdAt: direction, _id: direction })
+        .skip(skip)
+        .limit(limit),
+      Ticket.countDocuments(filter),
+    ]);
+
+    return res.status(200).json({
+      tickets,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
   } catch (error) {
     return next(error);
   }

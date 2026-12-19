@@ -10,6 +10,7 @@ const otherUserId = '507f1f77bcf86cd799439012';
 
 const mockTicketCreate = jest.fn();
 const mockTicketFind = jest.fn();
+const mockTicketCountDocuments = jest.fn();
 const mockTicketFindOne = jest.fn();
 const mockTicketFindOneAndUpdate = jest.fn();
 const mockTicketFindOneAndDelete = jest.fn();
@@ -19,6 +20,7 @@ jest.unstable_mockModule('../src/models/ticket.js', () => ({
   default: {
     create: mockTicketCreate,
     find: mockTicketFind,
+    countDocuments: mockTicketCountDocuments,
     findOne: mockTicketFindOne,
     findOneAndUpdate: mockTicketFindOneAndUpdate,
     findOneAndDelete: mockTicketFindOneAndDelete,
@@ -61,6 +63,17 @@ function authorized(method, path, sub = userId) {
   return request(app)[method](path)
     .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor(sub)}`)
     .set('Origin', origin);
+}
+
+function mockTicketList({ tickets = [ticket], total = tickets.length } = {}) {
+  const limit = jest.fn().mockResolvedValue(tickets);
+  const skip = jest.fn().mockReturnValue({ limit });
+  const sort = jest.fn().mockReturnValue({ skip });
+
+  mockTicketFind.mockReturnValue({ sort });
+  mockTicketCountDocuments.mockResolvedValue(total);
+
+  return { sort, skip, limit };
 }
 
 describe('ticket management API', () => {
@@ -106,15 +119,187 @@ describe('ticket management API', () => {
   });
 
   it('lists only tickets owned by the authenticated user in deterministic order', async () => {
-    const sort = jest.fn().mockResolvedValue([ticket]);
-    mockTicketFind.mockReturnValue({ sort });
+    const { sort, skip, limit } = mockTicketList();
 
     const response = await authorized('get', '/api/tickets');
 
     expect(response.status).toBe(200);
     expect(response.body.tickets).toHaveLength(1);
+    expect(response.body.pagination).toEqual({
+      page: 1,
+      limit: 20,
+      total: 1,
+      totalPages: 1,
+    });
     expect(mockTicketFind).toHaveBeenCalledWith({ createdBy: userId });
     expect(sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
+    expect(skip).toHaveBeenCalledWith(0);
+    expect(limit).toHaveBeenCalledWith(20);
+    expect(mockTicketCountDocuments).toHaveBeenCalledWith(
+      mockTicketFind.mock.calls[0][0],
+    );
+  });
+
+  it('searches title and description using escaped literal text', async () => {
+    mockTicketList();
+
+    const response = await authorized('get', '/api/tickets')
+      .query({ search: '  vpn.*(x)  ' });
+
+    expect(response.status).toBe(200);
+    expect(mockTicketFind).toHaveBeenCalledWith({
+      createdBy: userId,
+      $or: [
+        { title: { $regex: 'vpn\\.\\*\\(x\\)', $options: 'i' } },
+        { description: { $regex: 'vpn\\.\\*\\(x\\)', $options: 'i' } },
+      ],
+    });
+  });
+
+  it('rejects empty, whitespace-only, and oversized search values', async () => {
+    const empty = await authorized('get', '/api/tickets').query({ search: '' });
+    const whitespace = await authorized('get', '/api/tickets')
+      .query({ search: '   ' });
+    const oversized = await authorized('get', '/api/tickets')
+      .query({ search: 'a'.repeat(101) });
+
+    expect(empty.status).toBe(400);
+    expect(whitespace.status).toBe(400);
+    expect(oversized.status).toBe(400);
+    expect(mockTicketFind).not.toHaveBeenCalled();
+  });
+
+  it('filters by status and priority individually and together with search', async () => {
+    const filteredParams = [
+      { status: 'Resolved' },
+      { priority: 'Critical' },
+      { status: 'In Progress', priority: 'High', search: 'vpn' },
+    ];
+
+    for (const params of filteredParams) {
+      mockTicketList();
+      const response = await authorized('get', '/api/tickets').query(params);
+
+      expect(response.status).toBe(200);
+      expect(mockTicketFind).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          createdBy: userId,
+          ...(params.status && { status: params.status }),
+          ...(params.priority && { priority: params.priority }),
+        }),
+      );
+    }
+
+    expect(mockTicketFind.mock.calls[2][0].$or).toHaveLength(2);
+  });
+
+  it('supports newest and oldest sorting with deterministic tie-breaks', async () => {
+    const newest = mockTicketList();
+    const newestResponse = await authorized('get', '/api/tickets')
+      .query({ sort: 'newest' });
+    const oldest = mockTicketList();
+    const oldestResponse = await authorized('get', '/api/tickets')
+      .query({ sort: 'oldest' });
+
+    expect(newestResponse.status).toBe(200);
+    expect(oldestResponse.status).toBe(200);
+    expect(newest.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
+    expect(oldest.sort).toHaveBeenCalledWith({ createdAt: 1, _id: 1 });
+  });
+
+  it('supports custom pagination and returns empty results for valid out-of-range pages', async () => {
+    const customPagination = mockTicketList({ tickets: [ticket], total: 45 });
+    const customResponse = await authorized('get', '/api/tickets')
+      .query({ page: 3, limit: 10 });
+
+    expect(customResponse.status).toBe(200);
+    expect(customPagination.skip).toHaveBeenCalledWith(20);
+    expect(customPagination.limit).toHaveBeenCalledWith(10);
+    expect(customResponse.body.pagination).toEqual({
+      page: 3,
+      limit: 10,
+      total: 45,
+      totalPages: 5,
+    });
+
+    const outOfRange = mockTicketList({ tickets: [], total: 21 });
+    const outOfRangeResponse = await authorized('get', '/api/tickets')
+      .query({ page: 3, limit: 10 });
+
+    expect(outOfRangeResponse.status).toBe(200);
+    expect(outOfRangeResponse.body.tickets).toEqual([]);
+    expect(outOfRangeResponse.body.pagination.totalPages).toBe(3);
+    expect(outOfRange.skip).toHaveBeenCalledWith(20);
+  });
+
+  it('accepts the maximum safe page and pagination offset boundaries', async () => {
+    const maxPage = mockTicketList({ tickets: [], total: 0 });
+    const maxPageResponse = await authorized('get', '/api/tickets')
+      .query({ page: 10000, limit: 1 });
+    const maxOffset = mockTicketList({ tickets: [], total: 0 });
+    const maxOffsetResponse = await authorized('get', '/api/tickets')
+      .query({ page: 1001, limit: 100 });
+
+    expect(maxPageResponse.status).toBe(200);
+    expect(maxPage.skip).toHaveBeenCalledWith(9999);
+    expect(maxOffsetResponse.status).toBe(200);
+    expect(maxOffset.skip).toHaveBeenCalledWith(100000);
+  });
+
+  it('rejects pagination values outside the specified page, limit, and offset bounds', async () => {
+    const invalidQueries = [
+      { page: '0' },
+      { page: '-1' },
+      { page: '1.5' },
+      { page: '1e2' },
+      { page: '10001' },
+      { page: '9007199254740992' },
+      { limit: '0' },
+      { limit: '101' },
+      { page: '1002', limit: '100' },
+    ];
+
+    for (const params of invalidQueries) {
+      const response = await authorized('get', '/api/tickets').query(params);
+      expect(response.status).toBe(400);
+    }
+
+    expect(mockTicketFind).not.toHaveBeenCalled();
+    expect(mockTicketCountDocuments).not.toHaveBeenCalled();
+  });
+
+  it('rejects repeated, non-scalar, unknown, and NoSQL operator query parameters', async () => {
+    const repeated = await request(app)
+      .get('/api/tickets?page=1&page=2')
+      .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`);
+    const nonScalar = await request(app)
+      .get('/api/tickets?search%5B%24ne%5D=value')
+      .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`);
+    const unknown = await request(app)
+      .get('/api/tickets?unexpected=value')
+      .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`);
+    const operator = await request(app)
+      .get('/api/tickets?status=%24ne')
+      .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`);
+
+    expect(repeated.status).toBe(400);
+    expect(nonScalar.status).toBe(400);
+    expect(unknown.status).toBe(400);
+    expect(operator.status).toBe(400);
+    expect(mockTicketFind).not.toHaveBeenCalled();
+  });
+
+  it('uses identical owner-scoped criteria for list retrieval and total counts', async () => {
+    mockTicketList();
+
+    const response = await authorized('get', '/api/tickets')
+      .query({ status: 'Open', priority: 'High', search: 'vpn' });
+
+    expect(response.status).toBe(200);
+    const ticketFilter = mockTicketFind.mock.calls[0][0];
+    const countFilter = mockTicketCountDocuments.mock.calls[0][0];
+    expect(ticketFilter).toEqual(countFilter);
+    expect(ticketFilter.createdBy).toBe(userId);
   });
 
   it('retrieves a specific ticket scoped to the authenticated owner', async () => {

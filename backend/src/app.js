@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import authRouter from './routes/auth.js';
+import dashboardRouter from './routes/dashboard.js';
 import healthRouter from './routes/health.js';
 import ticketsRouter from './routes/tickets.js';
 
@@ -21,6 +22,7 @@ app.use(cookieParser());
 
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
+app.use('/api/dashboard', dashboardRouter);
 app.use('/api/tickets', ticketsRouter);
 
 app.use(notFound);
