@@ -1,10 +1,11 @@
-import { Bell, LoaderCircle, LogOut, Menu, Plus, Search, X } from 'lucide-react';
+import { Bell, LoaderCircle, LogOut, Menu, Plus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth.js';
 import { useAppContext } from '../../hooks/useAppContext.js';
 import { pageTitles } from '../../utils/navigation.js';
+import { HeaderSearch } from './HeaderSearch.jsx';
 
 function getTitle(pathname) {
   return pageTitles[pathname]
@@ -70,15 +71,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        <button
-          aria-label="Search is available in the ticket management phase"
-          className="icon-button hidden sm:inline-flex"
-          disabled
-          title="Search arrives in Phase 7"
-          type="button"
-        >
-          <Search aria-hidden="true" size={18} />
-        </button>
+        <HeaderSearch />
         <button
           aria-label="Notifications are not available yet"
           className="icon-button hidden sm:inline-flex"
