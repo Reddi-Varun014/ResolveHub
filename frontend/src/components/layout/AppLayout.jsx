@@ -57,10 +57,10 @@ export function AppLayout() {
           <div className="mt-8 rounded-xl border border-brand-100 bg-brand-50 p-4">
             <div className="mb-2 flex items-center gap-2 text-brand-800">
               <ShieldCheck aria-hidden="true" size={17} />
-              <p className="text-xs font-semibold">Foundation preview</p>
+              <p className="text-xs font-semibold">Your account is protected</p>
             </div>
             <p className="text-xs leading-5 text-slate-600">
-              Authentication and ticket workflows will arrive in later phases.
+              Sign-in is required to access your incident workspace.
             </p>
           </div>
         </div>

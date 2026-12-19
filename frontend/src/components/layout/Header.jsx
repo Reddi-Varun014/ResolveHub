@@ -1,5 +1,8 @@
-import { Bell, Menu, Plus, Search, X } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
+import { Bell, LoaderCircle, LogOut, Menu, Plus, Search, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import toast from 'react-hot-toast';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth.js';
 import { useAppContext } from '../../hooks/useAppContext.js';
 import { pageTitles } from '../../utils/navigation.js';
 
@@ -10,11 +13,36 @@ function getTitle(pathname) {
 
 export function Header() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const {
     isMobileNavigationOpen,
     openMobileNavigation,
     closeMobileNavigation,
   } = useAppContext();
+  const [isLoggingOut, setLoggingOut] = useState(false);
+  const logoutLock = useRef(false);
+
+  async function handleLogout() {
+    if (logoutLock.current) return;
+
+    logoutLock.current = true;
+    setLoggingOut(true);
+    try {
+      const signedOut = await logout();
+      if (signedOut) {
+        toast.success('You have signed out.');
+        navigate('/login', { replace: true });
+      }
+    } catch {
+      toast.error(
+        'Could not confirm sign out. Your session may still be active; please try again.',
+      );
+    } finally {
+      logoutLock.current = false;
+      setLoggingOut(false);
+    }
+  }
 
   return (
     <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur md:px-8">
@@ -60,21 +88,46 @@ export function Header() {
         >
           <Bell aria-hidden="true" size={18} />
         </button>
-        <Link
-          className="button-primary hidden sm:inline-flex"
-          to="/tickets/new"
-        >
-          <Plus aria-hidden="true" size={17} />
-          <span>New ticket</span>
-        </Link>
-        <Link
-          aria-label="Create a new ticket"
-          className="icon-button text-brand-700 sm:hidden"
-          to="/tickets/new"
-          title="New ticket"
-        >
-          <Plus aria-hidden="true" size={20} />
-        </Link>
+        {user ? (
+          <>
+            <span className="max-w-20 truncate text-xs font-medium text-slate-600 sm:max-w-32 sm:text-sm">
+              {user.name}
+            </span>
+            <Link
+              className="button-primary hidden sm:inline-flex"
+              to="/tickets/new"
+            >
+              <Plus aria-hidden="true" size={17} />
+              <span>New ticket</span>
+            </Link>
+            <Link
+              aria-label="Create a new ticket"
+              className="icon-button text-brand-700 sm:hidden"
+              to="/tickets/new"
+              title="New ticket"
+            >
+              <Plus aria-hidden="true" size={20} />
+            </Link>
+            <button
+              aria-label={`Sign out${user.name ? `, ${user.name}` : ''}`}
+              aria-busy={isLoggingOut}
+              className="icon-button gap-2 px-2.5"
+              disabled={isLoggingOut}
+              onClick={handleLogout}
+              title="Sign out"
+              type="button"
+            >
+              {isLoggingOut
+                ? <LoaderCircle aria-hidden="true" className="animate-spin" size={18} />
+                : <LogOut aria-hidden="true" size={18} />}
+              <span className="sr-only sm:not-sr-only">Sign out</span>
+            </button>
+          </>
+        ) : (
+          <Link className="button-primary" to="/login">
+            Sign in
+          </Link>
+        )}
       </div>
     </header>
   );

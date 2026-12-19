@@ -72,6 +72,14 @@ a:focus-visible,
   .button-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-800 focus-visible:outline-brand-500;
   }
+
+  .auth-input {
+    @apply block min-h-11 w-full rounded-xl border border-line bg-white py-2.5 pl-11 pr-12 text-sm text-ink placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100;
+  }
+
+  .auth-input-error {
+    @apply border-red-400 focus:border-red-500 focus:ring-red-100;
+  }
 }
 
 .skip-link {
