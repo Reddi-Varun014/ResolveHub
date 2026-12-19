@@ -9,8 +9,14 @@ export function errorHandler(error, req, res, next) {
     console.error(error);
   }
 
-  return res.status(statusCode).json({
+  const response = {
     status: 'error',
     message: statusCode >= 500 ? 'Internal server error' : error.message,
-  });
+  };
+
+  if (error.details) {
+    response.details = error.details;
+  }
+
+  return res.status(statusCode).json(response);
 }
