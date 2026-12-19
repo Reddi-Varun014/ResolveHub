@@ -23,3 +23,6 @@ Thumbs.db
 
 # Editor settings
 .vscode/
+
+# Code0 local workspace
+.code0/
