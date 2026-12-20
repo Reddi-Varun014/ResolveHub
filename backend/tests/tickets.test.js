@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 
 process.env.JWT_SECRET = 'test-secret-with-sufficient-length';
-process.env.CLIENT_URL = 'http://localhost:5173';
+process.env.CLIENT_URL = 'http://localhost:5173/';
 process.env.NODE_ENV = 'test';
 
 const userId = '507f1f77bcf86cd799439011';
@@ -116,6 +116,20 @@ describe('ticket management API', () => {
       createdBy: userId,
     });
     expect(response.body.ticket.createdBy).toBe(userId);
+  });
+
+  it('uses the normalized configured origin for credentialed CORS and mutations', async () => {
+    mockTicketCreate.mockResolvedValue(ticket);
+
+    const response = await authorized('post', '/api/tickets').send({
+      title: 'Cannot access VPN',
+      description: 'The VPN client rejects my credentials after update.',
+      priority: 'High',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
   });
 
   it('lists only tickets owned by the authenticated user in deterministic order', async () => {
@@ -414,18 +428,28 @@ describe('ticket management API', () => {
     mockTicketFindOneAndUpdate.mockResolvedValue(null);
     mockTicketFindOneAndDelete.mockResolvedValue(null);
 
-    const update = await authorized('patch', `/api/tickets/${ticketId}`).send({
-      status: 'Closed',
-    });
-    const remove = await authorized('delete', `/api/tickets/${ticketId}`);
+    const update = await authorized(
+      'patch',
+      `/api/tickets/${ticketId}`,
+      otherUserId,
+    ).send({ status: 'Closed' });
+    const remove = await authorized(
+      'delete',
+      `/api/tickets/${ticketId}`,
+      otherUserId,
+    );
 
     expect(update.status).toBe(404);
     expect(remove.status).toBe(404);
     expect(mockTicketFindOneAndUpdate).toHaveBeenCalledWith(
-      { _id: ticketId, createdBy: userId },
+      { _id: ticketId, createdBy: otherUserId },
       { $set: { status: 'Closed' } },
       { new: true, runValidators: true },
     );
+    expect(mockTicketFindOneAndDelete).toHaveBeenCalledWith({
+      _id: ticketId,
+      createdBy: otherUserId,
+    });
   });
 
   it('rejects attempts to modify owner or protected fields and empty updates', async () => {
@@ -461,17 +485,57 @@ describe('ticket management API', () => {
     expect(mockTicketFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
-  it('requires an allowed Origin for state-changing ticket requests', async () => {
-    const response = await request(app)
-      .post('/api/tickets')
-      .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`)
-      .set('Origin', 'https://attacker.example')
-      .send({
-        title: 'Cannot access VPN',
-        description: 'The VPN client rejects my credentials after update.',
-      });
+  it.each([
+    ['post', '/api/tickets', {
+      title: 'Cannot access VPN',
+      description: 'The VPN client rejects my credentials after update.',
+    }],
+    ['patch', `/api/tickets/${ticketId}`, { status: 'Closed' }],
+    ['delete', `/api/tickets/${ticketId}`, undefined],
+  ])('rejects missing and unauthorized origins for %s %s', async (method, path, body) => {
+    for (const originHeader of [undefined, 'null', 'https://attacker.example']) {
+      let apiRequest = request(app)[method](path)
+        .set('Cookie', `${AUTH_COOKIE_NAME}=${tokenFor()}`);
+      if (originHeader !== undefined) {
+        apiRequest = apiRequest.set('Origin', originHeader);
+      }
+      if (body !== undefined) apiRequest = apiRequest.send(body);
 
-    expect(response.status).toBe(403);
+      const response = await apiRequest;
+      expect(response.status).toBe(403);
+    }
+
+    expect(mockTicketCreate).not.toHaveBeenCalled();
+    expect(mockTicketFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(mockTicketFindOneAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('rejects unauthorized, missing, and null origins on auth mutations', async () => {
+    const cases = [
+      ['register', 'https://attacker.example', {
+        name: 'ResolveHub User',
+        email: 'user@example.com',
+        password: 'correct horse battery',
+      }],
+      ['login', undefined, {
+        email: 'user@example.com',
+        password: 'correct horse battery',
+      }],
+      ['logout', 'null', undefined],
+    ];
+
+    for (const [endpoint, originHeader, body] of cases) {
+      let apiRequest = request(app).post(`/api/auth/${endpoint}`);
+      if (originHeader !== undefined) {
+        apiRequest = apiRequest.set('Origin', originHeader);
+      }
+      if (body) apiRequest = apiRequest.send(body);
+
+      const response = await apiRequest;
+      expect(response.status).toBe(403);
+      expect(response.body.message).toBe('Request origin is not allowed.');
+    }
+
     expect(mockTicketCreate).not.toHaveBeenCalled();
   });
 });

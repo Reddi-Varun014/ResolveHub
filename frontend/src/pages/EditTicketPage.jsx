@@ -36,12 +36,7 @@ export default function EditTicketPage() {
     setServerErrors({});
     setRequestError('');
     try {
-      const updatedTicket = await updateTicket(id, payload);
-      toast.success('Ticket updated.');
-      navigate(`/tickets/${updatedTicket._id}`, {
-        replace: true,
-        state: { from: returnTo },
-      });
+      return await updateTicket(id, payload);
     } catch (requestError) {
       const fieldErrors = getTicketFieldErrors(requestError);
       setServerErrors(fieldErrors);
@@ -54,6 +49,14 @@ export default function EditTicketPage() {
       submissionLock.current = false;
       setSubmitting(false);
     }
+  }
+
+  function handleUpdateSuccess(updatedTicket) {
+    toast.success('Ticket updated.');
+    navigate(`/tickets/${updatedTicket._id}`, {
+      replace: true,
+      state: { from: returnTo },
+    });
   }
 
   if (isLoading) {
@@ -115,6 +118,7 @@ export default function EditTicketPage() {
           state: { from: returnTo },
         })}
         onSubmit={handleUpdate}
+        onSuccess={handleUpdateSuccess}
         serverErrors={serverErrors}
       />
     </section>

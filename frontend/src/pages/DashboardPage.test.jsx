@@ -130,6 +130,8 @@ describe('DashboardPage', () => {
       .toHaveAttribute('href', '/tickets?status=Closed');
     expect(screen.getByRole('link', { name: /Critical priority: 2/ }))
       .toHaveAttribute('href', '/tickets?priority=Critical');
+    expect(screen.getByText('Critical priority')).toHaveClass('whitespace-normal');
+    expect(screen.getByText('Critical priority')).not.toHaveClass('truncate');
   });
 
   it('shows status and priority counts with percentages derived from API data', async () => {

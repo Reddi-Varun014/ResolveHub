@@ -24,12 +24,7 @@ export default function NewTicketPage() {
     setServerErrors({});
     setRequestError('');
     try {
-      const ticket = await createTicket(payload);
-      toast.success('Ticket created.');
-      navigate(`/tickets/${ticket._id}`, {
-        replace: true,
-        state: { from: '/tickets' },
-      });
+      return await createTicket(payload);
     } catch (error) {
       const fieldErrors = getTicketFieldErrors(error);
       setServerErrors(fieldErrors);
@@ -42,6 +37,14 @@ export default function NewTicketPage() {
       submissionLock.current = false;
       setSubmitting(false);
     }
+  }
+
+  function handleCreateSuccess(ticket) {
+    toast.success('Ticket created.');
+    navigate(`/tickets/${ticket._id}`, {
+      replace: true,
+      state: { from: '/tickets' },
+    });
   }
 
   return (
@@ -72,6 +75,7 @@ export default function NewTicketPage() {
         isSubmitting={isSubmitting}
         onCancel={() => navigate('/tickets')}
         onSubmit={handleCreate}
+        onSuccess={handleCreateSuccess}
         serverErrors={serverErrors}
       />
     </section>

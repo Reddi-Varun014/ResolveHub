@@ -1,7 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '../context/AppProvider.jsx';
-import { AuthProvider } from '../context/AuthProvider.jsx';
 import {
   getCurrentUser,
 } from '../services/auth.js';
@@ -13,8 +12,8 @@ import {
   updateTicket,
 } from '../services/tickets.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppRoutes } from '../routes/AppRoutes.jsx';
-import { MemoryRouter } from 'react-router-dom';
+import { appRoutes } from '../routes/appRouteConfig.jsx';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 
 vi.mock('../services/auth.js', () => ({
   getCurrentUser: vi.fn(),
@@ -60,15 +59,16 @@ function listResponse(tickets = [ticket], total = tickets.length, page = 1, limi
 }
 
 function renderTicketApp(initialEntry = '/tickets') {
-  return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
+  const initialEntries = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
+  const router = createMemoryRouter(appRoutes, { initialEntries });
+  return {
+    ...render(
       <AppProvider>
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
-      </AppProvider>
-    </MemoryRouter>,
-  );
+        <RouterProvider router={router} />
+      </AppProvider>,
+    ),
+    router,
+  };
 }
 
 describe('ticket management pages', () => {
@@ -186,6 +186,7 @@ describe('ticket management pages', () => {
   });
 
   it('creates a ticket with permitted fields and navigates to its details', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const newTicket = { ...ticket, _id: '507f191e810c19729de860eb' };
     createTicket.mockResolvedValue(newTicket);
     getTicket.mockResolvedValue(newTicket);
@@ -208,6 +209,8 @@ describe('ticket management pages', () => {
       priority: 'Critical',
       status: 'In Progress',
     });
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it('rejects invalid ticket input before contacting the API', async () => {
@@ -251,6 +254,7 @@ describe('ticket management pages', () => {
   });
 
   it('reports an uncertain create outcome without automatically retrying', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     createTicket.mockRejectedValueOnce(new Error('timeout'));
     renderTicketApp('/tickets/new');
 
@@ -266,6 +270,10 @@ describe('ticket management pages', () => {
       'We could not confirm whether the ticket was created.',
     );
     expect(createTicket).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('link', { name: 'Tickets' }));
+    expect(confirm).toHaveBeenCalledWith('Discard your unsaved ticket changes?');
+    expect(screen.getByRole('heading', { name: 'New ticket', level: 2 })).toBeInTheDocument();
+    confirm.mockRestore();
   });
 
   it('guards dirty forms against accidental in-app navigation', async () => {
@@ -278,10 +286,77 @@ describe('ticket management pages', () => {
 
     expect(confirm).toHaveBeenCalledWith('Discard your unsaved ticket changes?');
     expect(screen.getByRole('heading', { name: 'New ticket', level: 2 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Unfinished ticket');
 
     confirm.mockReturnValue(true);
     await userEvent.click(screen.getByRole('link', { name: 'Tickets' }));
     expect(await screen.findByRole('heading', { name: 'Tickets', level: 2 })).toBeInTheDocument();
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks browser back and preserves dirty form values until confirmed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { router } = renderTicketApp(['/tickets', '/tickets/new']);
+
+    await screen.findByRole('heading', { name: 'New ticket', level: 2 });
+    await userEvent.type(screen.getByLabelText('Title'), 'Back navigation draft');
+    await act(async () => router.navigate(-1));
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole('heading', { name: 'New ticket', level: 2 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Back navigation draft');
+
+    confirm.mockReturnValue(true);
+    await act(async () => router.navigate(-1));
+    expect(await screen.findByRole('heading', { name: 'Tickets', level: 2 })).toBeInTheDocument();
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks browser forward navigation while the current form is dirty', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = createMemoryRouter(appRoutes, {
+      initialEntries: ['/tickets/new', '/tickets', '/tickets/new', '/tickets'],
+      initialIndex: 2,
+    });
+    render(
+      <AppProvider>
+        <RouterProvider router={router} />
+      </AppProvider>,
+    );
+
+    await screen.findByRole('heading', { name: 'New ticket', level: 2 });
+    await userEvent.type(screen.getByLabelText('Title'), 'Forward navigation draft');
+    await act(async () => router.navigate(1));
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole('heading', { name: 'New ticket', level: 2 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Forward navigation draft');
+
+    confirm.mockReturnValue(true);
+    await act(async () => router.navigate(1));
+    expect(await screen.findByRole('heading', { name: 'Tickets', level: 2 })).toBeInTheDocument();
+  });
+
+  it('does not confirm navigation from a clean ticket form', async () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    renderTicketApp('/tickets/new');
+
+    await screen.findByRole('heading', { name: 'New ticket', level: 2 });
+    await userEvent.click(screen.getByRole('link', { name: 'Tickets' }));
+
+    expect(await screen.findByRole('heading', { name: 'Tickets', level: 2 })).toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('retains beforeunload protection for dirty forms', async () => {
+    renderTicketApp('/tickets/new');
+    await screen.findByRole('heading', { name: 'New ticket', level: 2 });
+    await userEvent.type(screen.getByLabelText('Title'), 'Document navigation draft');
+
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it.each([
@@ -332,6 +407,7 @@ describe('ticket management pages', () => {
   });
 
   it('prefills edit fields and sends only changed values', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const updatedTicket = { ...ticket, title: 'VPN access restored' };
     getTicket
       .mockResolvedValueOnce(ticket)
@@ -349,6 +425,8 @@ describe('ticket management pages', () => {
     expect(updateTicket).toHaveBeenCalledWith(ticket._id, {
       title: updatedTicket.title,
     });
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it('prevents an empty PATCH request when no edit fields changed', async () => {

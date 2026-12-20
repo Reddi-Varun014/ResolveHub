@@ -20,6 +20,7 @@ export function Header() {
     isMobileNavigationOpen,
     openMobileNavigation,
     closeMobileNavigation,
+    registerMobileMenuTrigger,
   } = useAppContext();
   const [isLoggingOut, setLoggingOut] = useState(false);
   const logoutLock = useRef(false);
@@ -53,7 +54,12 @@ export function Header() {
           aria-expanded={isMobileNavigationOpen}
           aria-label={isMobileNavigationOpen ? 'Close navigation' : 'Open navigation'}
           className="icon-button md:hidden"
-          onClick={isMobileNavigationOpen ? closeMobileNavigation : openMobileNavigation}
+          ref={registerMobileMenuTrigger}
+          onClick={(event) => (
+            isMobileNavigationOpen
+              ? closeMobileNavigation()
+              : openMobileNavigation(event.currentTarget)
+          )}
           type="button"
         >
           {isMobileNavigationOpen

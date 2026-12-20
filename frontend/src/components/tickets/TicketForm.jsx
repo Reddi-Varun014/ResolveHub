@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { useBlocker } from 'react-router-dom';
 import {
   DEFAULT_TICKET_VALUES,
   getChangedTicketFields,
@@ -83,8 +83,8 @@ export function TicketForm({
   isSubmitting = false,
   onCancel,
   onSubmit,
+  onSuccess,
 }) {
-  const location = useLocation();
   const startingValues = getInitialValues(initialTicket);
   const [originalValues] = useState(() => normalizeTicketValues(startingValues));
   const [values, setValues] = useState(startingValues);
@@ -92,6 +92,8 @@ export function TicketForm({
   const [clearedServerErrors, setClearedServerErrors] = useState({});
   const [submitNotice, setSubmitNotice] = useState('');
   const submissionLock = useRef(false);
+  const allowNavigationRef = useRef(false);
+  const handledBlockRef = useRef(null);
   const normalizedValues = normalizeTicketValues(values);
   const hasChanges = editableFields.some(
     (field) => normalizedValues[field] !== originalValues[field],
@@ -100,6 +102,19 @@ export function TicketForm({
     mode === 'create'
     && (values.title.length > 0 || values.description.length > 0)
   );
+  const shouldBlockNavigation = useCallback(
+    ({ currentLocation, nextLocation }) => (
+      isDirty
+      && !allowNavigationRef.current
+      && (
+        currentLocation.pathname !== nextLocation.pathname
+        || currentLocation.search !== nextLocation.search
+        || currentLocation.hash !== nextLocation.hash
+      )
+    ),
+    [isDirty],
+  );
+  const blocker = useBlocker(shouldBlockNavigation);
 
   useEffect(() => {
     if (!isDirty) return undefined;
@@ -109,35 +124,33 @@ export function TicketForm({
       event.returnValue = '';
     }
 
-    function guardInternalLinks(event) {
-      const link = event.target.closest?.('a[href]');
-      if (!link || link.target || link.hasAttribute('download')) return;
-
-      const destination = new URL(link.href, window.location.href);
-      if (
-        destination.origin !== window.location.origin
-        || (
-          destination.pathname === location.pathname
-          && destination.search === location.search
-          && destination.hash === location.hash
-        )
-      ) {
-        return;
-      }
-
-      if (!window.confirm('Discard your unsaved ticket changes?')) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
-
     window.addEventListener('beforeunload', warnBeforeUnload);
-    document.addEventListener('click', guardInternalLinks, true);
     return () => {
       window.removeEventListener('beforeunload', warnBeforeUnload);
-      document.removeEventListener('click', guardInternalLinks, true);
     };
-  }, [isDirty, location.hash, location.pathname, location.search]);
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') {
+      handledBlockRef.current = null;
+      return;
+    }
+
+    const navigationId = [
+      blocker.location.key,
+      blocker.location.pathname,
+      blocker.location.search,
+      blocker.location.hash,
+    ].join(':');
+    if (handledBlockRef.current === navigationId) return;
+    handledBlockRef.current = navigationId;
+
+    if (window.confirm('Discard your unsaved ticket changes?')) {
+      blocker.proceed();
+    } else {
+      blocker.reset();
+    }
+  }, [blocker]);
 
   function updateField(field, value) {
     setValues((current) => ({ ...current, [field]: value }));
@@ -166,16 +179,17 @@ export function TicketForm({
     setClearedServerErrors({});
     submissionLock.current = true;
     try {
-      await onSubmit(payload);
+      const savedValue = await onSubmit(payload);
+      if (savedValue) {
+        allowNavigationRef.current = true;
+        onSuccess?.(savedValue);
+      }
     } finally {
       submissionLock.current = false;
     }
   }
 
   function handleCancel() {
-    if (isDirty && !window.confirm('Discard your unsaved ticket changes?')) {
-      return;
-    }
     onCancel();
   }
 

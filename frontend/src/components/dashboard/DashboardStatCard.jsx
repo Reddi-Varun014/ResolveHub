@@ -12,7 +12,9 @@ export function DashboardStatCard({ label, value, to, icon: Icon, tone }) {
         <Icon aria-hidden="true" size={21} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-slate-500">{label}</span>
+        <span className="block whitespace-normal break-words text-sm font-medium leading-5 text-slate-500">
+          {label}
+        </span>
         <span className="mt-1 block text-2xl font-bold tracking-tight text-ink">
           {value}
         </span>
